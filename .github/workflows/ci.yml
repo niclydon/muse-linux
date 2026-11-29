@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
 
+env:
+  # Pinned muse-gadget-sdk ref (2026-11-28). Bump deliberately; CI and the
+  # README install line both track this commit.
+  SDK_REF: 440e06ff7122a902e552e0590cbfcf093881b34c
+
 jobs:
   python:
     runs-on: ubuntu-latest
@@ -15,7 +20,8 @@ jobs:
           python-version: "3.12"
       - name: Fetch the Muse Gadget SDK (Link transport for imports)
         run: |
-          git clone --depth 1 https://github.com/facebookincubator/muse-gadget-sdk /tmp/sdk || \
+          { git clone https://github.com/facebookincubator/muse-gadget-sdk /tmp/sdk && \
+            git -C /tmp/sdk checkout -q "$SDK_REF"; } || \
           echo "SDK clone unavailable; SDK-dependent tests will be skipped by import guards"
       - name: Install
         run: |
@@ -39,7 +45,9 @@ jobs:
             python3-venv python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 \
             xvfb shellcheck
       - name: Fetch the Muse Gadget SDK
-        run: git clone --depth 1 https://github.com/facebookincubator/muse-gadget-sdk /tmp/sdk
+        run: |
+          git clone https://github.com/facebookincubator/muse-gadget-sdk /tmp/sdk
+          git -C /tmp/sdk checkout -q "$SDK_REF"
       - name: Install
         run: |
           /usr/bin/python3 -m venv --system-site-packages .venv

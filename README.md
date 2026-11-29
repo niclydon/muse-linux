@@ -101,7 +101,7 @@ with the Muse Gadget SDK for Linux, so a pairing store exists at
 
 ```sh
 # the SDK provides the Link transport
-pip install "musegadget @ git+https://github.com/facebookincubator/muse-gadget-sdk#subdirectory=linux"
+pip install "musegadget @ git+https://github.com/facebookincubator/muse-gadget-sdk@440e06ff7122a902e552e0590cbfcf093881b34c#subdirectory=linux"
 
 git clone <this repo> && cd muse-linux
 pip install -e ".[tui]"
