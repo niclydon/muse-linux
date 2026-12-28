@@ -126,6 +126,7 @@ def message_public(message) -> dict:
     return {"role": message.role, "text": clean_text(message.text),
             "message_id": message.message_id,
             "occurred_at_ms": message.occurred_at_ms,
+            "seq": message.seq,
             "reaction": clean_text(message.reaction, 16) or None}
 
 

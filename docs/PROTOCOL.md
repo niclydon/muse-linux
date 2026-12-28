@@ -52,7 +52,8 @@ A chat object: `id`, `label`, `session_id` (null for main), `is_main`,
 `created_at` (seconds), `last_activity_ms`.
 
 A history message: `role` (`user` or `assistant`), `text`,
-`message_id`, `occurred_at_ms`, `reaction`.
+`message_id`, `occurred_at_ms`, `seq` (its order within the chat, from
+0.4.0 on), `reaction`.
 
 ## Events
 
