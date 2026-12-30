@@ -1,5 +1,10 @@
-"""muse-linux CLI: doctor, chats, history, ask, chat, probe, shim, serve,
-daemon, gnome."""
+"""muse-linux CLI: doctor, chats, history, send, ask, chat, probe, shim,
+serve, daemon, gnome.
+
+The pairing store is readable by root only. ``chats``, ``history`` and
+``send`` do not need it: when this user cannot read a pairing, they ask
+the daemon over its socket instead, so scripts can use them without
+root."""
 
 from __future__ import annotations
 
@@ -19,20 +24,168 @@ def _resolve(index: ChatIndex, ref: str) -> dict:
     return chat
 
 
-async def _history(args) -> int:
+# The daemon waits up to 45 s for a session and 75 s for a send; a
+# shorter wait here would report a failure for a message that went out.
+DAEMON_TIMEOUT_S = 130.0
+
+
+def _use_daemon() -> bool:
+    """True when this user has no pairing store it can read."""
+    from .link import find_state_dir
+
+    return find_state_dir() is None
+
+
+class _DaemonSession:
+    """One short connection to the daemon, for one command."""
+
+    def __enter__(self):
+        from .client import DaemonClient
+
+        self._client = DaemonClient(reconnect=False).start()
+        self._client.wait_connected(5)
+        return self
+
+    def __exit__(self, *exc):
+        self._client.close()
+
+    def request(self, cmd: str, **args):
+        from .client import DaemonError
+
+        try:
+            return self._client.request(cmd, timeout=DAEMON_TIMEOUT_S,
+                                        **args)
+        except TimeoutError:
+            raise DaemonError("timeout", "the daemon did not answer in "
+                              f"{DAEMON_TIMEOUT_S:.0f} seconds") from None
+
+    def chat_request(self, cmd: str, chat: str, label: str | None, **args):
+        """A request about a chat, which is first added to the daemon's
+        list as ``label`` if it is not there and a label was given."""
+        from .client import DaemonError
+
+        try:
+            return self.request(cmd, chat=chat, **args)
+        except DaemonError as exc:
+            if exc.code != "unknown_chat" or not label:
+                raise
+        self.request("chats.add", session_id=chat, label=label)
+        return self.request(cmd, chat=chat, **args)
+
+
+def _resolve_or_add(ref: str, label: str | None) -> dict:
+    index = ChatIndex()
+    if label and index.get(ref) is None:
+        return index.add_known(ref, label)
+    return _resolve(index, ref)
+
+
+async def _direct_history(args) -> tuple[list, bool]:
     from .history import fetch_history
     from .link import open_session
 
-    index = ChatIndex()
-    chat = _resolve(index, args.chat)
+    chat = _resolve_or_add(args.chat, args.label)
     async with open_session() as session:
-        messages, has_more = await fetch_history(
-            session, chat["session_id"], args.limit)
+        return await fetch_history(session, chat["session_id"], args.limit)
+
+
+def _history(args) -> int:
+    from .protocol import message_public
+
+    if _use_daemon():
+        with _DaemonSession() as daemon:
+            result = daemon.chat_request("history", args.chat, args.label,
+                                         limit=args.limit)
+        messages, has_more = result["messages"], result["has_more"]
+    else:
+        found, has_more = asyncio.run(_direct_history(args))
+        messages = [message_public(m) for m in found]
+    if args.json:
+        print(json.dumps({"messages": messages, "has_more": has_more},
+                         ensure_ascii=False))
+        return 0
     for message in messages:
-        speaker = "you" if message.role == "user" else "muse"
-        print(f"{speaker}: {message.text}")
+        speaker = "you" if message["role"] == "user" else "muse"
+        print(f"{speaker}: {message['text']}")
     if has_more:
         print("[older history exists beyond this window]")
+    return 0
+
+
+async def _direct_send(args, text: str) -> str | None:
+    from .daemon import _sent_message_id
+    from .link import open_session
+
+    chat = _resolve_or_add(args.chat, args.label)
+    async with open_session() as session:
+        result = await (session.send_chat(text, session_id=chat["session_id"])
+                        if chat["session_id"] else session.send_chat(text))
+    if not result.get("ok"):
+        raise ConnectionError(
+            f"Muse refused the message (HTTP {result.get('status')})")
+    return _sent_message_id(result)
+
+
+def _send(args) -> int:
+    """Send stdin as one message and print a JSON receipt. Exit 0 only
+    when Muse accepted it and named the message."""
+    from .client import DaemonError
+
+    receipt = {"ok": False, "message_id": None, "session_id": args.chat}
+    text = sys.stdin.read()
+    try:
+        if not text.strip():
+            raise ValueError("empty message")
+        if _use_daemon():
+            with _DaemonSession() as daemon:
+                receipt["message_id"] = daemon.chat_request(
+                    "send", args.chat, args.label, text=text)["message_id"]
+        else:
+            receipt["message_id"] = asyncio.run(_direct_send(args, text))
+        receipt["ok"] = bool(receipt["message_id"])
+        if not receipt["ok"]:
+            receipt["error"] = "Muse accepted the message without an id"
+    except (DaemonError, ConnectionError, RuntimeError, ValueError,
+            OSError) as exc:
+        receipt["error"] = str(exc)
+    print(json.dumps(receipt, ensure_ascii=False))
+    return 0 if receipt["ok"] else 1
+
+
+def _chats(args) -> int:
+    if _use_daemon():
+        with _DaemonSession() as daemon:
+            if args.chats_command == "add":
+                chat = daemon.request("chats.add", label=args.label,
+                                      session_id=args.session_id)
+            elif args.chats_command == "new":
+                chat = daemon.request("chats.new", label=args.label)
+            elif args.chats_command == "rename":
+                daemon.request("chats.rename", chat=args.chat,
+                               label=args.label)
+            else:
+                chats = daemon.request("chats.list")["chats"]
+    else:
+        index = ChatIndex()
+        if args.chats_command == "add":
+            chat = index.add_known(args.session_id, args.label)
+        elif args.chats_command == "new":
+            chat = index.create(args.label)
+        elif args.chats_command == "rename":
+            if not index.rename(args.chat, args.label):
+                raise SystemExit(f"unknown chat: {args.chat}")
+        else:
+            chats = index.list()
+    if args.chats_command == "add":
+        print(f"added {chat['id']} ({chat['label']})")
+    elif args.chats_command == "new":
+        print(f"created {chat['id']} ({chat['label']}); the chat "
+              "itself starts on its first message")
+    elif args.chats_command == "rename":
+        print("renamed")
+    else:
+        for chat in chats:
+            print(f"{chat['id']:<40} {chat['label']}")
     return 0
 
 
@@ -207,6 +360,17 @@ def main(argv: list[str] | None = None) -> int:
     history = sub.add_parser("history", help="print a chat's history")
     history.add_argument("chat", nargs="?", default="main")
     history.add_argument("--limit", type=int, default=20)
+    history.add_argument("--json", action="store_true",
+                         help="print the messages as one JSON object")
+    history.add_argument("--label", help="add the chat to the list under "
+                         "this name if it is not there yet")
+
+    send = sub.add_parser(
+        "send", help="send standard input as one message, without waiting "
+                     "for a reply; prints a JSON receipt")
+    send.add_argument("--chat", required=True)
+    send.add_argument("--label", help="add the chat to the list under this "
+                      "name if it is not there yet")
 
     ask = sub.add_parser("ask", help="send one message and print the reply")
     ask.add_argument("text")
@@ -269,25 +433,13 @@ def main(argv: list[str] | None = None) -> int:
         from .link import doctor
         print(json.dumps(asyncio.run(doctor()), indent=2))
         return 0
-    if args.command == "chats":
-        index = ChatIndex()
-        if args.chats_command == "add":
-            chat = index.add_known(args.session_id, args.label)
-            print(f"added {chat['id']} ({chat['label']})")
-        elif args.chats_command == "new":
-            chat = index.create(args.label)
-            print(f"created {chat['id']} ({chat['label']}); the chat "
-                  "itself starts on its first message")
-        elif args.chats_command == "rename":
-            if not index.rename(args.chat, args.label):
-                raise SystemExit(f"unknown chat: {args.chat}")
-            print("renamed")
-        else:
-            for chat in index.list():
-                print(f"{chat['id']:<40} {chat['label']}")
-        return 0
-    if args.command == "history":
-        return asyncio.run(_history(args))
+    if args.command in ("chats", "history", "send"):
+        from .client import DaemonError
+        run = {"chats": _chats, "history": _history, "send": _send}
+        try:
+            return run[args.command](args)
+        except DaemonError as exc:
+            raise SystemExit(exc.message)
     if args.command == "ask":
         return asyncio.run(_ask_once(args))
     if args.command == "chat":

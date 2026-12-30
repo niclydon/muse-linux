@@ -36,6 +36,7 @@ class Message:
     chat_id: str | None = None
     chat_kind: str | None = None
     reaction: str | None = None
+    seq: int | None = None     # order within the chat, as Muse numbers it
 
 
 def _event_text(event: dict) -> str:
@@ -78,6 +79,8 @@ def parse_history(result: dict) -> tuple[list[Message], bool]:
             chat_id=context.get("chat_id"),
             chat_kind=context.get("chat_kind"),
             reaction=reaction if isinstance(reaction, str) and reaction
+            else None,
+            seq=event.get("seq") if isinstance(event.get("seq"), int)
             else None,
         ))
     return messages, bool(body.get("has_more"))

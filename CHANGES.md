@@ -1,5 +1,17 @@
 # Changes
 
+## 0.4.0 (2026-12-28)
+
+- `muse-linux chats`, `history` and `send` no longer need root: a user
+  who cannot read the pairing store but is in the `muse-linux` group
+  goes through the daemon. With a readable pairing they work as before.
+- `muse-linux send`: sends standard input as one message without waiting
+  for a reply, and prints a JSON receipt.
+- `history --json`, and `seq` on history messages in the CLI and the
+  daemon protocol. Plain `history` output now drops control characters
+  on the direct route too, as it always did through the daemon.
+- `--label` on `history` and `send` adds an unlisted chat first.
+
 ## 0.3.0 (2026-11-08)
 
 - Daemon (`muse-linux daemon`, systemd unit `muse-linuxd`): the one

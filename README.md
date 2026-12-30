@@ -75,8 +75,9 @@ web GUI with its theme button):
   to end against the production service (see
   [docs/SMOKE-TEST.md](docs/SMOKE-TEST.md)).
 
-Current release: 0.3.0, which adds the desktop daemon and the
-GNOME app to the terminal, TUI and web clients. The conversational
+Current release: 0.4.0. It has a desktop daemon and a GNOME app next
+to the terminal, TUI and web clients, and scripts can read and send
+through the daemon without root. The conversational
 core (chat, history, voice, approvals display) is complete within
 the capability map below; the limits in the next section are
 properties of the credential's scopes, not unfinished work.
@@ -111,6 +112,8 @@ muse-linux chats           # your local chat index
 muse-linux tui             # full-screen terminal UI
 muse-linux chat            # line-mode terminal chat
 muse-linux ask "summarize my morning" --chat main
+muse-linux history main --json               # for scripts
+echo "deploy done" | muse-linux send --chat main
 muse-linux voice-note note.wav --chat main   # voice message
 muse-linux shim            # OpenAI-compatible shim on 127.0.0.1:8765
 ```

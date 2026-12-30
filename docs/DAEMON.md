@@ -40,6 +40,22 @@ session and one chat index.
   `reply` snapshots) and serves commands for the chat index, history
   and sending. See [PROTOCOL.md](PROTOCOL.md).
 
+## Scripts
+
+`muse-linux chats`, `history` and `send` use the daemon when the user
+who runs them cannot read the pairing store, so a cron job or a service
+needs the `muse-linux` group and no root:
+
+```sh
+muse-linux history <chat> --limit 30 --json
+muse-linux send --chat <chat> < message.txt
+```
+
+`send` prints `{"ok", "message_id", "session_id"}`, plus `error` when it
+failed, and exits 0 only when Muse accepted the message. A send that
+timed out may still have been delivered. `--label NAME` adds the chat to
+the daemon's list first if it is not there yet.
+
 ## Security model
 
 | Boundary | How it is held |
